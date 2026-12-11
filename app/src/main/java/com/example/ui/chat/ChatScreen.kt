@@ -1,6 +1,12 @@
 package com.example.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -41,15 +47,17 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -68,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -82,10 +91,10 @@ import com.example.ui.keys.ApiKeysBottomSheet
 import kotlinx.coroutines.launch
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun ChatScreen(
     viewModel: ChatViewModel,
-    onOpenAdmin: () -> Unit,
-    onSignOut: () -> Unit
+    onOpenAdmin: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -96,6 +105,7 @@ fun ChatScreen(
     var showQuotaSheet by remember { mutableStateOf(false) }
     var showCompressionDialog by remember { mutableStateOf(false) }
     var showApiKeysSheet by remember { mutableStateOf(false) }
+    var showModelPicker by remember { mutableStateOf(false) }
 
     val configuredGatewaysCount = state.gateways.count { it.hasConfiguredKey && it.enabled }
 
@@ -114,7 +124,9 @@ fun ChatScreen(
                 user = state.user,
                 conversations = state.conversations,
                 activeConversationId = state.activeConversation?.id,
-                darkMode = state.settings.darkMode,
+                pinnedConversationIds = state.settings.pinnedConversationIds,
+                archivedConversationIds = state.settings.archivedConversationIds,
+                themeMode = state.settings.themeMode,
                 autoSpeakTts = state.settings.autoSpeakTts,
                 onNewChat = {
                     viewModel.startNewConversation()
@@ -125,15 +137,19 @@ fun ChatScreen(
                     scope.launch { drawerState.close() }
                 },
                 onDeleteConversation = viewModel::deleteConversation,
-                onToggleDarkMode = viewModel::toggleDarkMode,
+                onTogglePinConversation = viewModel::toggleConversationPinned,
+                onArchiveConversation = { viewModel.setConversationArchived(it, true) },
+                onUnarchiveConversation = { viewModel.setConversationArchived(it, false) },
+                onRenameConversation = viewModel::renameConversation,
+                onSetThemeMode = viewModel::setThemeMode,
                 onToggleAutoSpeak = viewModel::toggleAutoSpeakTts,
                 onOpenAdmin = {
                     scope.launch { drawerState.close() }
                     onOpenAdmin()
                 },
-                onSignOut = {
+                onOpenStats = {
                     scope.launch { drawerState.close() }
-                    onSignOut()
+                    showQuotaSheet = true
                 }
             )
         }
@@ -143,19 +159,20 @@ fun ChatScreen(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 ChatTopHeader(
-                    activeGatewayLabel = state.gateways
-                        .firstOrNull { it.enabled && (!it.requiresKey || it.hasConfiguredKey) }
-                        ?.name ?: "Chưa gắn API Key",
-                    contextPercent = state.contextMetrics.percentInt,
+                    activeGatewayLabel = state.gateways.firstOrNull {
+                        it.id == state.activeConversation?.activeGatewayId && it.enabled && (!it.requiresKey || it.hasConfiguredKey)
+                    }?.name ?: state.gateways.firstOrNull { it.enabled && (!it.requiresKey || it.hasConfiguredKey) }?.name ?: "Chưa kết nối",
+                    contextPercent = state.contextMetrics.percentInt.takeIf {
+                        state.gateways.any { gateway -> gateway.enabled && (!gateway.requiresKey || gateway.hasConfiguredKey) }
+                    },
                     configuredKeysCount = configuredGatewaysCount,
                     rpmRemaining = state.quota?.rpmRemaining,
-                    autoSpeakTts = state.settings.autoSpeakTts,
                     isAdmin = state.user?.isAdmin == true,
                     onOpenDrawer = { scope.launch { drawerState.open() } },
                     onOpenCompression = { showCompressionDialog = true },
                     onOpenApiKeys = { showApiKeysSheet = true },
                     onOpenQuota = { showQuotaSheet = true },
-                    onToggleAutoSpeak = { viewModel.toggleAutoSpeakTts(!state.settings.autoSpeakTts) },
+                    onOpenModelPicker = { showModelPicker = true },
                     onOpenAdmin = onOpenAdmin
                 )
             },
@@ -164,7 +181,6 @@ fun ChatScreen(
                     value = inputText,
                     onValueChange = { inputText = it },
                     isStreaming = state.isStreaming,
-                    quota = state.quota,
                     onSend = {
                         if (inputText.isNotBlank()) {
                             val toSend = inputText
@@ -172,8 +188,7 @@ fun ChatScreen(
                             viewModel.sendMessage(toSend)
                         }
                     },
-                    onStop = viewModel::stopGeneration,
-                    onOpenQuota = { showQuotaSheet = true }
+                    onStop = viewModel::stopGeneration
                 )
             }
         ) { innerPadding ->
@@ -214,9 +229,9 @@ fun ChatScreen(
                             )
                             Text(
                                 text = if (configuredGatewaysCount > 0) {
-                                    "Đang bật $configuredGatewaysCount cổng API • Chạm để thêm/đổi key Google, OpenAI, Claude, DeepSeek…"
+                                    "Đã kết nối $configuredGatewaysCount dịch vụ AI • Chạm để quản lý"
                                 } else {
-                                    "Không cần đăng nhập — Chạm đây để gắn API Key (Google Gemini, OpenAI, Claude, DeepSeek, Groq…)"
+                                    "Chọn dịch vụ AI để kết nối"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -226,7 +241,69 @@ fun ChatScreen(
                         }
                     }
 
-                    // GĐ4 Compression status banner
+                    state.quota?.let { quota ->
+                        val requestProgress = quota.rpdUsed.toFloat() / quota.rpdLimit.coerceAtLeast(1)
+                        val tokenProgress = quota.totalTokensToday.toFloat() / quota.dailyTokenLimit.coerceAtLeast(1)
+                        val limitProgress = maxOf(requestProgress, tokenProgress).coerceIn(0f, 1f)
+                        val estimatedLimitAt = quota.estimatedLimitAtMs()
+                        Surface(
+                            color = if (limitProgress >= 0.85f || !quota.canSendRequest) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .clickable { showQuotaSheet = true }
+                                .testTag("quota_summary")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Hôm nay ${quota.rpdUsed}/${quota.rpdLimit} lượt · còn ${QuotaEngine.formatCompactTokens(quota.tokensRemaining)} token",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Xem",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { limitProgress },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                                    color = if (limitProgress >= 0.85f || !quota.canSendRequest) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = when {
+                                        !quota.canSendRequest -> quota.limitRejectionReason().orEmpty()
+                                        estimatedLimitAt != null -> "Theo tốc độ hiện tại, có thể chạm giới hạn lúc ${QuotaEngine.formatTime(estimatedLimitAt)} · đặt lại 00:00"
+                                        else -> "Làm mới lúc 00:00 · chưa đủ dữ liệu để dự báo thời điểm đạt giới hạn"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (!quota.canSendRequest) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Compression status banner
                     AnimatedVisibility(visible = state.compressionBanner != null) {
                         state.compressionBanner?.let { banner ->
                             Surface(
@@ -297,11 +374,35 @@ fun ChatScreen(
                     }
 
                     if (state.messages.isEmpty() && !state.isStreaming) {
-                        EmptyWelcomeArea(
-                            userName = state.user?.displayName ?: "bạn",
-                            onPromptClick = { prompt -> viewModel.sendMessage(prompt) },
-                            modifier = Modifier.weight(1f)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = if (configuredGatewaysCount > 0) "Bắt đầu cuộc trò chuyện" else "Kết nối AI để bắt đầu",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (configuredGatewaysCount > 0) "Nhập câu hỏi bên dưới để trò chuyện." else "Thêm API key của provider bạn muốn sử dụng.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (configuredGatewaysCount == 0) {
+                                    Button(onClick = { showApiKeysSheet = true }) {
+                                        Icon(Icons.Filled.Key, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Thêm API key")
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         LazyColumn(
                             state = listState,
@@ -360,21 +461,52 @@ fun ChatScreen(
             onDismiss = { showApiKeysSheet = false }
         )
     }
+
+    if (showModelPicker) {
+        val availableModels = state.gateways.filter { it.enabled && (!it.requiresKey || it.hasConfiguredKey) }
+        ModalBottomSheet(onDismissRequest = { showModelPicker = false }) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Chọn model", style = MaterialTheme.typography.titleLarge)
+                Text("Model được chọn sẽ ưu tiên xử lý cuộc trò chuyện này.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (availableModels.isEmpty()) {
+                    Text("Chưa có model khả dụng. Hãy kết nối dịch vụ AI trước.", style = MaterialTheme.typography.bodyMedium)
+                }
+                availableModels.forEach { gateway ->
+                    val selected = state.activeConversation?.activeGatewayId == gateway.id
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            viewModel.selectGateway(gateway.id)
+                            showModelPicker = false
+                        }
+                    ) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(gateway.name, style = MaterialTheme.typography.titleSmall)
+                            Text("${gateway.providerType} · ${gateway.modelId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun ChatTopHeader(
     activeGatewayLabel: String,
-    contextPercent: Int,
+    contextPercent: Int?,
     configuredKeysCount: Int,
     rpmRemaining: Int?,
-    autoSpeakTts: Boolean,
     isAdmin: Boolean,
     onOpenDrawer: () -> Unit,
     onOpenCompression: () -> Unit,
     onOpenApiKeys: () -> Unit,
     onOpenQuota: () -> Unit,
-    onToggleAutoSpeak: () -> Unit,
+    onOpenModelPicker: () -> Unit,
     onOpenAdmin: () -> Unit
 ) {
     Surface(
@@ -419,13 +551,13 @@ private fun ChatTopHeader(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Surface(
+                    if (contextPercent != null) Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = if (contextPercent >= 70) MaterialTheme.colorScheme.tertiaryContainer
                         else MaterialTheme.colorScheme.surface
                     ) {
                         Text(
-                            text = "CTX $contextPercent%",
+                            text = "Ngữ cảnh $contextPercent%",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (contextPercent >= 70) MaterialTheme.colorScheme.tertiary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -471,7 +603,7 @@ private fun ChatTopHeader(
             Spacer(Modifier.width(4.dp))
 
             // GĐ2 Quota badge
-            Surface(
+            if (rpmRemaining != null) Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
                 modifier = Modifier
@@ -491,23 +623,15 @@ private fun ChatTopHeader(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "${rpmRemaining ?: "--"}",
+                        text = "$rpmRemaining/ph",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
             }
 
-            IconButton(
-                onClick = onToggleAutoSpeak,
-                modifier = Modifier.size(40.dp).testTag("auto_tts_toggle")
-            ) {
-                Icon(
-                    imageVector = if (autoSpeakTts) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
-                    contentDescription = if (autoSpeakTts) "Tắt tự động đọc giọng nói" else "Bật tự động đọc giọng nói",
-                    tint = if (autoSpeakTts) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
+            IconButton(onClick = onOpenModelPicker, modifier = Modifier.size(40.dp).testTag("model_picker_button")) {
+                Icon(Icons.Filled.Tune, contentDescription = "Chọn model", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             if (isAdmin) {
@@ -517,83 +641,9 @@ private fun ChatTopHeader(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.AdminPanelSettings,
-                        contentDescription = "Trang quản trị Admin",
+                        contentDescription = "Quản lý Cổng API",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun EmptyWelcomeArea(
-    userName: String,
-    onPromptClick: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val quickPrompts = listOf(
-        "Viết hàm Kotlin xử lý failover đa cổng API khi gặp lỗi 429 và timeout",
-        "Lập kế hoạch 7 ngày học Jetpack Compose cho người mới",
-        "Dịch tự nhiên sang tiếng Anh: Hệ thống tự nén ngữ cảnh nhưng giữ nguyên tin gốc",
-        "Tóm tắt kiến trúc sạch cho ứng dụng chat AI trên di động"
-    )
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth().height(138.dp)
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_welcome_art_1796955680299),
-                contentDescription = "Nghệ thuật trang chào Duck API",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        Spacer(Modifier.height(18.dp))
-        Text(
-            text = "Xin chào, $userName",
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Tôi có thể giúp gì cho bạn hôm nay? Chọn gợi ý nhanh hoặc nhập câu hỏi bên dưới.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(18.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            quickPrompts.forEachIndexed { idx, prompt ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onPromptClick(prompt) }
-                        .testTag("quick_prompt_$idx")
-                ) {
-                    Text(
-                        text = prompt,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                     )
                 }
             }
@@ -608,6 +658,13 @@ private fun StreamingBubbleCard(
     failoverNotice: String,
     text: String
 ) {
+    val animation = rememberInfiniteTransition(label = "thinking_sparkle")
+    val sparkleRotation by animation.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "sparkle_rotation"
+    )
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -616,10 +673,11 @@ private fun StreamingBubbleCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            CircularProgressIndicator(
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(18.dp),
-                color = MaterialTheme.colorScheme.primary
+            Icon(
+                imageVector = Icons.Filled.AutoAwesome,
+                contentDescription = "Đang suy nghĩ",
+                modifier = Modifier.size(20.dp).rotate(sparkleRotation),
+                tint = MaterialTheme.colorScheme.primary
             )
             Text(
                 text = if (gatewayName.isNotBlank()) "Đang trả lời qua $gatewayName ($modelName)…" else "Đang chọn cổng API tối ưu…",
@@ -654,10 +712,8 @@ private fun ChatComposerBar(
     value: String,
     onValueChange: (String) -> Unit,
     isStreaming: Boolean,
-    quota: com.example.domain.QuotaSnapshot?,
     onSend: () -> Unit,
-    onStop: () -> Unit,
-    onOpenQuota: () -> Unit
+    onStop: () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -673,36 +729,9 @@ private fun ChatComposerBar(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (quota != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenQuota)
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Còn ${quota.rpmRemaining}/${quota.rpmLimit} lượt/phút • ${quota.rpdRemaining}/${quota.rpdLimit} lượt/ngày",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (quota.rpmRemaining <= 2 || quota.rpdRemaining <= 5) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                    Text(
-                        text = "Reset ${QuotaEngine.formatTime(quota.minuteResetAtMs)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
@@ -710,7 +739,7 @@ private fun ChatComposerBar(
                     onValueChange = onValueChange,
                     placeholder = {
                         Text(
-                            "Nhập câu hỏi tiếng Việt hoặc dán mã nguồn…",
+                            "Nhắn tin cho Duck API…",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },

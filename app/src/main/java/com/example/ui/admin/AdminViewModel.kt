@@ -177,7 +177,7 @@ class AdminViewModel(
             feedbackMessage.value = res.fold(
                 onSuccess = {
                     if (mode.isEmpty()) "Đã tắt mô phỏng lỗi trên cổng."
-                    else "Đang bật mô phỏng lỗi $mode để kiểm thử failover GĐ3."
+                    else "Đang bật chế độ mô phỏng lỗi $mode để kiểm tra khả năng chuyển dịch vụ."
                 },
                 onFailure = { it.localizedMessage }
             )
@@ -212,9 +212,9 @@ class AdminViewModel(
                 modelId = modelId.trim(),
                 baseUrl = baseUrl.trim(),
                 priority = nextPriority,
-                enabled = apiKey.isNotBlank(),
-                requiresKey = true,
-                hasConfiguredKey = apiKey.isNotBlank(),
+                enabled = apiKey.isNotBlank() || providerType.uppercase() == "LOCAL",
+                requiresKey = providerType.uppercase() != "LOCAL",
+                hasConfiguredKey = apiKey.isNotBlank() || providerType.uppercase() == "LOCAL",
                 contextWindowTokens = contextWindow.coerceAtLeast(1_000),
                 rpmLimit = rpmLimit.coerceAtLeast(1),
                 rpdLimit = rpdLimit.coerceAtLeast(1),

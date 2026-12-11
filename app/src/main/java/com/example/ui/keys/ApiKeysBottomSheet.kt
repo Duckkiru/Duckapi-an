@@ -60,6 +60,7 @@ fun ApiKeysBottomSheet(
 ) {
     var editingSpec by remember { mutableStateOf<ProviderSpec?>(null) }
     var showCustomForm by remember { mutableStateOf(false) }
+    var customInitialProvider by remember { mutableStateOf("CUSTOM") }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -87,18 +88,19 @@ fun ApiKeysBottomSheet(
                 }
                 Column {
                     Text(
-                        text = "Gắn API Key (Không cần đăng nhập)",
+                        text = "Kết nối dịch vụ AI",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = "Dán key Google Gemini, OpenAI, Claude, DeepSeek, Groq, OpenRouter hoặc Custom API. Lưu cục bộ trên thiết bị.",
+                        text = "Thêm khóa API để kết nối Gemini, OpenAI, Claude hoặc các dịch vụ tương thích. Khóa được lưu trên thiết bị này.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            editingSpec?.let { spec ->
+            if (editingSpec != null) {
+                val spec = editingSpec!!
                 ProviderKeyEditorCard(
                     spec = spec,
                     existingKey = savedKeys[spec.type].orEmpty(),
@@ -112,19 +114,18 @@ fun ApiKeysBottomSheet(
                     },
                     onCancel = { editingSpec = null }
                 )
-            }
-
-            if (showCustomForm) {
+            } else if (showCustomForm) {
                 CustomEndpointCard(
+                    initialProvider = customInitialProvider,
                     onAdd = { name, provider, model, baseUrl, key ->
                         onAddCustomGateway(name, provider, model, baseUrl, key)
                         showCustomForm = false
                     },
                     onCancel = { showCustomForm = false }
                 )
-            }
-
-            ProviderCatalog.providers.filter { it.type != "CUSTOM" }.forEach { spec ->
+            } else {
+                Text("Dịch vụ có sẵn", style = MaterialTheme.typography.titleMedium)
+                ProviderCatalog.providers.filter { it.type != "CUSTOM" && it.type != "LOCAL" }.forEach { spec ->
                 val userKey = savedKeys[spec.type].orEmpty()
                 val hasSecretKey = SecretsProvider.hasKeyForProvider(spec.type)
                 val isConfigured = userKey.isNotBlank() || hasSecretKey
@@ -166,8 +167,8 @@ fun ApiKeysBottomSheet(
                             Text(
                                 text = when {
                                     userKey.isNotBlank() -> "Key: ${maskKey(userKey)} • Model: ${spec.defaultModel}"
-                                    hasSecretKey -> "Đang dùng Secrets Key • Model: ${spec.defaultModel}"
-                                    else -> "Chưa gắn key (đang tắt) • ${spec.defaultModel}"
+                                    hasSecretKey -> "Đã kết nối • Model: ${spec.defaultModel}"
+                                    else -> "Chưa kết nối • Model: ${spec.defaultModel}"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -183,7 +184,7 @@ fun ApiKeysBottomSheet(
                             },
                             modifier = Modifier.testTag("configure_key_${spec.type.lowercase()}")
                         ) {
-                            Text(if (isConfigured) "Sửa key" else "Gắn key")
+                            Text(if (isConfigured) "Chỉnh sửa" else "Kết nối")
                         }
                     }
                 }
@@ -191,20 +192,30 @@ fun ApiKeysBottomSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Button(
-                onClick = {
-                    editingSpec = null
-                    showCustomForm = !showCustomForm
-                },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("add_custom_api_button")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Thêm cổng Custom (Base URL / Key phụ)")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            customInitialProvider = "CUSTOM"
+                            showCustomForm = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("add_custom_api_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Dịch vụ khác")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            customInitialProvider = "LOCAL"
+                            showCustomForm = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("add_local_api_button")
+                    ) {
+                        Text("AI cục bộ")
+                    }
+                }
             }
         }
     }
@@ -284,13 +295,20 @@ private fun ProviderKeyEditorCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomEndpointCard(
+    initialProvider: String,
     onAdd: (name: String, provider: String, model: String, baseUrl: String, apiKey: String) -> Unit,
     onCancel: () -> Unit
 ) {
-    var provider by remember { mutableStateOf("CUSTOM") }
-    var name by remember { mutableStateOf("Custom AI") }
-    var baseUrl by remember { mutableStateOf("https://api.together.xyz/v1/chat/completions") }
-    var modelId by remember { mutableStateOf("meta-llama/Llama-3.3-70B-Instruct-Turbo") }
+    var provider by remember(initialProvider) { mutableStateOf(initialProvider) }
+    var name by remember(initialProvider) {
+        mutableStateOf(if (initialProvider == "LOCAL") "AI cục bộ" else "Custom AI")
+    }
+    var baseUrl by remember(initialProvider) {
+        mutableStateOf(ProviderCatalog.specFor(initialProvider).defaultBaseUrl)
+    }
+    var modelId by remember(initialProvider) {
+        mutableStateOf(ProviderCatalog.specFor(initialProvider).defaultModel)
+    }
     var apiKey by remember { mutableStateOf("") }
 
     Surface(
@@ -303,9 +321,19 @@ private fun CustomEndpointCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("Thêm cổng API mới / Key phụ", style = MaterialTheme.typography.titleMedium)
+            Text("Thêm dịch vụ AI tùy chỉnh", style = MaterialTheme.typography.titleMedium)
+            if (provider == "LOCAL") {
+                Text(
+                    "Địa chỉ này chỉ dùng được khi máy chủ AI tương thích OpenAI đang chạy. Form này không tự khởi động model.\n\n" +
+                        "• Server trên cùng điện thoại: dùng 127.0.0.1 và đúng cổng của server.\n" +
+                        "• Server trên máy tính khi chạy app trong Android Emulator: thường dùng 10.0.2.2 thay cho 127.0.0.1.\n" +
+                        "• Google AI Edge Gallery bản thông thường chưa cung cấp endpoint chat OpenAI-compatible ổn định; cần một server/API riêng.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("GOOGLE", "OPENAI", "CLAUDE", "CUSTOM").forEach { p ->
+                listOf("GOOGLE", "OPENAI", "CLAUDE", "LOCAL", "CUSTOM").forEach { p ->
                     FilterChip(
                         selected = provider == p,
                         onClick = {
@@ -321,11 +349,11 @@ private fun CustomEndpointCard(
             }
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Tên hiển thị") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = modelId, onValueChange = { modelId = it }, label = { Text("Model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Base URL / Endpoint") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Địa chỉ API") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it },
-                label = { Text("API Key") },
+                label = { Text(if (provider == "LOCAL") "API key (nếu máy chủ yêu cầu)" else "API Key") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
@@ -338,11 +366,11 @@ private fun CustomEndpointCard(
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = {
-                        if (name.isNotBlank() && modelId.isNotBlank() && apiKey.isNotBlank()) {
+                        if (name.isNotBlank() && modelId.isNotBlank() && (provider == "LOCAL" || apiKey.isNotBlank())) {
                             onAdd(name.trim(), provider, modelId.trim(), baseUrl.trim(), apiKey.trim())
                         }
                     },
-                    enabled = name.isNotBlank() && modelId.isNotBlank() && apiKey.isNotBlank()
+                    enabled = name.isNotBlank() && modelId.isNotBlank() && (provider == "LOCAL" || apiKey.isNotBlank())
                 ) {
                     Text("Thêm & Bật")
                 }

@@ -30,16 +30,33 @@ data class QuotaSnapshot(
     val canSendRequest: Boolean
         get() = !isBlocked && rpmRemaining > 0 && rpdRemaining > 0 && tokensRemaining > 0
 
+    /** Projects when today's request or token quota may run out at the current usage pace. */
+    fun estimatedLimitAtMs(nowMs: Long = System.currentTimeMillis()): Long? {
+        if (rpdRemaining == 0 || tokensRemaining == 0) return nowMs
+        val elapsedMs = nowMs - QuotaEngine.startOfTodayMs(nowMs)
+        if (rpdUsed < 3 || elapsedMs < 30L * 60L * 1000L) return null
+
+        val requestsPerMs = rpdUsed.toDouble() / elapsedMs
+        val requestsUntilTokenLimit = if (totalTokensToday > 0) {
+            tokensRemaining.toDouble() / (totalTokensToday.toDouble() / rpdUsed)
+        } else {
+            Double.POSITIVE_INFINITY
+        }
+        val requestsRemaining = minOf(rpdRemaining.toDouble(), requestsUntilTokenLimit)
+        val estimatedAt = nowMs + (requestsRemaining / requestsPerMs).toLong()
+        return estimatedAt.takeIf { it < QuotaEngine.nextMidnightMs(nowMs) }
+    }
+
     fun limitRejectionReason(nowMs: Long = System.currentTimeMillis()): String? {
-        if (isBlocked) return "Tài khoản đang bị tạm khóa bởi Quản trị viên."
+        if (isBlocked) return "Tài khoản của bạn hiện đang bị tạm khóa."
         if (rpmRemaining <= 0) {
-            return "Đã hết lượt theo phút ($rpmUsed/$rpmLimit RPM). Reset lúc ${QuotaEngine.formatTime(minuteResetAtMs)}."
+            return "Bạn đã dùng hết lượt trong phút này ($rpmUsed/$rpmLimit). Có thể gửi tiếp sau ${QuotaEngine.formatTime(minuteResetAtMs)}."
         }
         if (rpdRemaining <= 0) {
-            return "Đã hết lượt trong ngày ($rpdUsed/$rpdLimit RPD). Reset lúc ${QuotaEngine.formatTime(dayResetAtMs)} (00:00)."
+            return "Bạn đã dùng hết lượt hôm nay ($rpdUsed/$rpdLimit). Hạn mức được làm mới lúc 00:00."
         }
         if (tokensRemaining <= 0) {
-            return "Đã đạt giới hạn token trong ngày ($totalTokensToday/$dailyTokenLimit). Reset lúc 00:00."
+            return "Bạn đã dùng hết hạn mức nội dung hôm nay. Hạn mức được làm mới lúc 00:00."
         }
         return null
     }
@@ -129,7 +146,7 @@ object QuotaEngine {
                 rpdUsed = rpdUsed,
                 isInCooldown = false,
                 isAvailableNow = false,
-                unavailableReason = "Tắt — chưa có API key trong Secrets",
+                unavailableReason = "Chưa có khóa API",
                 nextAvailableAtMs = Long.MAX_VALUE
             )
             !gateway.enabled -> GatewayQuotaStatus(
@@ -138,7 +155,7 @@ object QuotaEngine {
                 rpdUsed = rpdUsed,
                 isInCooldown = false,
                 isAvailableNow = false,
-                unavailableReason = "Đang tắt bởi Admin",
+                unavailableReason = "Provider đang tắt",
                 nextAvailableAtMs = Long.MAX_VALUE
             )
             inCooldown -> GatewayQuotaStatus(
@@ -147,7 +164,7 @@ object QuotaEngine {
                 rpdUsed = rpdUsed,
                 isInCooldown = true,
                 isAvailableNow = false,
-                unavailableReason = "Tạm nghỉ do lỗi (${gateway.lastError.ifBlank { "quá tải" }})",
+                unavailableReason = "Tạm ngưng do lỗi (${gateway.lastError.ifBlank { "quá tải" }})",
                 nextAvailableAtMs = gateway.cooldownUntilMs
             )
             rpmUsed >= gateway.rpmLimit -> {
@@ -158,7 +175,7 @@ object QuotaEngine {
                     rpdUsed = rpdUsed,
                     isInCooldown = false,
                     isAvailableNow = false,
-                    unavailableReason = "Hết RPM cổng ($rpmUsed/${gateway.rpmLimit})",
+                    unavailableReason = "Đã đạt giới hạn lượt trong phút này ($rpmUsed/${gateway.rpmLimit})",
                     nextAvailableAtMs = resetAt
                 )
             }
@@ -168,7 +185,7 @@ object QuotaEngine {
                 rpdUsed = rpdUsed,
                 isInCooldown = false,
                 isAvailableNow = false,
-                unavailableReason = "Hết RPD cổng ($rpdUsed/${gateway.rpdLimit})",
+                unavailableReason = "Đã đạt giới hạn lượt hôm nay ($rpdUsed/${gateway.rpdLimit})",
                 nextAvailableAtMs = nextMidnightMs(nowMs)
             )
             else -> GatewayQuotaStatus(
@@ -190,7 +207,7 @@ object QuotaEngine {
     }
 
     fun formatTime(timestampMs: Long): String {
-        val sdf = SimpleDateFormat("HH:mm:ss", Locale("vi", "VN"))
+        val sdf = SimpleDateFormat("HH:mm", Locale("vi", "VN"))
         return sdf.format(Date(timestampMs))
     }
 

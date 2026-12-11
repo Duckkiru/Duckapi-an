@@ -68,7 +68,7 @@ class AppRepository(
                     userId = DIRECT_GUEST_USER_ID,
                     email = "Không cần đăng nhập • API Key cá nhân",
                     displayName = "Chế độ Gắn API",
-                    isAdmin = true, // Full access to manage API keys, gateways, limits, and stats directly
+                    isAdmin = false,
                     rpmLimit = 30,
                     rpdLimit = 500,
                     dailyTokenLimit = 500_000
@@ -100,6 +100,14 @@ class AppRepository(
                     dailyTokenLimit = 80_000
                 )
             )
+        }
+
+        // These local demo identities are not authenticated accounts and must never carry admin rights.
+        userDao.getUserById(DIRECT_GUEST_USER_ID)?.let {
+            if (it.isAdmin) userDao.upsertUser(it.copy(isAdmin = false))
+        }
+        userDao.getUserById(ADMIN_USER_ID)?.let {
+            if (it.isAdmin) userDao.upsertUser(it.copy(isAdmin = false))
         }
 
         val userKeys = preferences.getAllApiKeysSnapshot()
@@ -231,6 +239,7 @@ class AppRepository(
     }
 
     private fun hasKeyFromMapOrSecrets(gw: GatewayEntity, userKeys: Map<String, String>): Boolean {
+        if (!gw.requiresKey) return true
         val provider = if (gw.providerType.equals("GEMINI", true)) "GOOGLE" else gw.providerType.uppercase()
         return !userKeys[gw.id].isNullOrBlank() ||
             !userKeys[provider].isNullOrBlank() ||
@@ -327,21 +336,22 @@ class AppRepository(
     // --- Auth & Session ---
     suspend fun enterDirectNoLoginMode() {
         ensureSeeded()
-        preferences.setSignedInUserId(DIRECT_GUEST_USER_ID, signedOutExplicitly = false)
     }
 
-    suspend fun signInAs(userId: String) {
+    suspend fun signInAs() {
         ensureSeeded()
-        preferences.setSignedInUserId(userId, signedOutExplicitly = false)
     }
 
-    suspend fun signOut() {
-        preferences.setSignedInUserId(null, signedOutExplicitly = true)
+    fun signOut() {
+        // No-op
     }
 
+    suspend fun setThemeMode(mode: String) = preferences.setThemeMode(mode)
     suspend fun setDarkMode(enabled: Boolean) = preferences.setDarkMode(enabled)
     suspend fun setAutoSpeakTts(enabled: Boolean) = preferences.setAutoSpeakTts(enabled)
     suspend fun setTtsSpeed(speed: Float) = preferences.setTtsSpeed(speed)
+    suspend fun setConversationPinned(id: String, pinned: Boolean) = preferences.setConversationPinned(id, pinned)
+    suspend fun setConversationArchived(id: String, archived: Boolean) = preferences.setConversationArchived(id, archived)
 
     fun observeUser(userId: String): Flow<UserAccountEntity?> = userDao.observeUser(userId)
 
@@ -404,7 +414,7 @@ class AppRepository(
     private suspend fun requireAdmin(callerUserId: String) {
         val caller = userDao.getUserById(callerUserId)
         require(caller != null && caller.isAdmin) {
-            "Không có quyền Quản trị viên (Admin)."
+            "Bạn không có quyền quản lý dịch vụ."
         }
     }
 

@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,7 +22,6 @@ import com.example.data.local.VietChatDatabase
 import com.example.domain.TtsManager
 import com.example.ui.admin.AdminScreen
 import com.example.ui.admin.AdminViewModel
-import com.example.ui.auth.AuthScreen
 import com.example.ui.chat.ChatScreen
 import com.example.ui.chat.ChatViewModel
 import com.example.ui.theme.VietChatTheme
@@ -50,12 +50,17 @@ class MainActivity : ComponentActivity() {
                 repository.ensureSeeded()
             }
 
-            VietChatTheme(darkTheme = settings.darkMode) {
-                val effectiveUserId = when {
-                    !settings.signedInUserId.isNullOrBlank() -> settings.signedInUserId
-                    !settings.explicitlySignedOut -> AppRepository.DIRECT_GUEST_USER_ID
-                    else -> null
-                }
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (settings.themeMode) {
+                "light" -> false
+                "dark" -> true
+                else -> systemDark
+            }
+
+            VietChatTheme(darkTheme = darkTheme) {
+                // A local-only session must never inherit the seeded administrator identity.
+                val effectiveUserId = AppRepository.DIRECT_GUEST_USER_ID
+
                 VietChatAppRoot(
                     signedInUserId = effectiveUserId,
                     repository = repository,
@@ -75,57 +80,37 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun VietChatAppRoot(
-    signedInUserId: String?,
+    signedInUserId: String,
     repository: AppRepository,
     ttsManager: TtsManager
 ) {
-    val scope = rememberCoroutineScope()
-
-    if (signedInUserId.isNullOrBlank()) {
-        AuthScreen(
-            onEnterNoLoginMode = {
-                scope.launch { repository.enterDirectNoLoginMode() }
-            },
-            onSignInAdmin = {
-                scope.launch { repository.signInAs(AppRepository.ADMIN_USER_ID) }
-            },
-            onSignInStandardUser = {
-                scope.launch { repository.signInAs(AppRepository.STANDARD_USER_ID) }
-            }
+    key(signedInUserId) {
+        val navController = rememberNavController()
+        val chatViewModel: ChatViewModel = viewModel(
+            key = "chat_$signedInUserId",
+            factory = ChatViewModel.factory(signedInUserId, repository, ttsManager)
         )
-    } else {
-        key(signedInUserId) {
-            val navController = rememberNavController()
-            val chatViewModel: ChatViewModel = viewModel(
-                key = "chat_$signedInUserId",
-                factory = ChatViewModel.factory(signedInUserId, repository, ttsManager)
-            )
 
-            NavHost(
-                navController = navController,
-                startDestination = ROUTE_CHAT
-            ) {
-                composable(ROUTE_CHAT) {
-                    ChatScreen(
-                        viewModel = chatViewModel,
-                        onOpenAdmin = { navController.navigate(ROUTE_ADMIN) },
-                        onSignOut = {
-                            ttsManager.stop()
-                            scope.launch { repository.signOut() }
-                        }
-                    )
-                }
+        NavHost(
+            navController = navController,
+            startDestination = ROUTE_CHAT
+        ) {
+            composable(ROUTE_CHAT) {
+                ChatScreen(
+                    viewModel = chatViewModel,
+                    onOpenAdmin = { navController.navigate(ROUTE_ADMIN) }
+                )
+            }
 
-                composable(ROUTE_ADMIN) {
-                    val adminViewModel: AdminViewModel = viewModel(
-                        key = "admin_$signedInUserId",
-                        factory = AdminViewModel.factory(signedInUserId, repository)
-                    )
-                    AdminScreen(
-                        viewModel = adminViewModel,
-                        onNavigateBack = { navController.popBackStack() }
-                    )
-                }
+            composable(ROUTE_ADMIN) {
+                val adminViewModel: AdminViewModel = viewModel(
+                    key = "admin_$signedInUserId",
+                    factory = AdminViewModel.factory(signedInUserId, repository)
+                )
+                AdminScreen(
+                    viewModel = adminViewModel,
+                    onNavigateBack = { navController.popBackStack() }
+                )
             }
         }
     }

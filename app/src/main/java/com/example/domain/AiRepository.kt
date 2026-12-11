@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -105,8 +106,17 @@ object ProviderCatalog {
             defaultOutCost = 6.00
         ),
         ProviderSpec(
+            type = "LOCAL",
+            displayName = "AI cục bộ (LiteRT / API tương thích)",
+            defaultBaseUrl = "http://127.0.0.1:9379/v1/chat/completions",
+            defaultModel = "local-model",
+            keyHint = "Để trống nếu máy chủ không yêu cầu",
+            defaultInCost = 0.0,
+            defaultOutCost = 0.0
+        ),
+        ProviderSpec(
             type = "CUSTOM",
-            displayName = "Custom OpenAI-Compatible",
+            displayName = "Custom API",
             defaultBaseUrl = "https://api.together.xyz/v1/chat/completions",
             defaultModel = "meta-llama/Llama-3.3-70B-Instruct-Turbo",
             keyHint = "API key bất kỳ...",
@@ -123,9 +133,9 @@ object ProviderCatalog {
 
 enum class FailoverReason(val labelVi: String, val cooldownMs: Long) {
     RATE_LIMIT_429("HTTP 429 Quá giới hạn", 60_000L),
-    QUOTA_EXCEEDED("Hết hạn mức cổng", 60_000L),
-    TIMEOUT("Hết thời gian chờ (Timeout)", 30_000L),
-    SERVER_5XX("Lỗi máy chủ 5xx", 45_000L)
+    QUOTA_EXCEEDED("Đã đạt hạn mức dịch vụ", 60_000L),
+    TIMEOUT("Quá thời gian chờ", 30_000L),
+    SERVER_5XX("Dịch vụ đang gặp sự cố", 45_000L)
 }
 
 class GatewayFailoverException(
@@ -209,7 +219,7 @@ class MultiProviderAiRepository(
         if (apiKey.isEmpty()) {
             throw GatewayFailoverException(
                 FailoverReason.QUOTA_EXCEEDED,
-                "Chưa gắn API key cho ${gateway.name}"
+                "Chưa thêm khóa API cho ${gateway.name}."
             )
         }
 
@@ -231,7 +241,10 @@ class MultiProviderAiRepository(
         userPrompt: String,
         onChunk: suspend (accumulatedText: String) -> Unit
     ): AiStreamResult = withContext(Dispatchers.IO) {
-        val base = gateway.baseUrl.ifBlank { ProviderCatalog.specFor("GOOGLE").defaultBaseUrl }.trimEnd('/')
+        val base = validateGatewayUrl(
+            gateway.baseUrl.ifBlank { ProviderCatalog.specFor("GOOGLE").defaultBaseUrl },
+            allowHttp = false
+        ).toString().trimEnd('/')
         val cleanModel = gateway.modelId.removePrefix("models/").trim()
         val url = "$base/models/$cleanModel:streamGenerateContent?alt=sse"
 
@@ -338,7 +351,10 @@ class MultiProviderAiRepository(
         onChunk: suspend (accumulatedText: String) -> Unit
     ): AiStreamResult = withContext(Dispatchers.IO) {
         val spec = ProviderCatalog.specFor(gateway.providerType)
-        val endpoint = gateway.baseUrl.ifBlank { spec.defaultBaseUrl }.trim()
+        val endpoint = validateGatewayUrl(
+            gateway.baseUrl.ifBlank { spec.defaultBaseUrl },
+            allowHttp = gateway.providerType.equals("LOCAL", ignoreCase = true)
+        ).toString()
 
         val messagesJson = JSONArray().apply {
             if (systemContext.isNotBlank()) {
@@ -421,7 +437,10 @@ class MultiProviderAiRepository(
         userPrompt: String,
         onChunk: suspend (accumulatedText: String) -> Unit
     ): AiStreamResult = withContext(Dispatchers.IO) {
-        val endpoint = gateway.baseUrl.ifBlank { ProviderCatalog.specFor("CLAUDE").defaultBaseUrl }.trim()
+        val endpoint = validateGatewayUrl(
+            gateway.baseUrl.ifBlank { ProviderCatalog.specFor("CLAUDE").defaultBaseUrl },
+            allowHttp = false
+        ).toString()
 
         val messagesJson = JSONArray().apply {
             history.forEach { turn ->
@@ -502,23 +521,17 @@ class MultiProviderAiRepository(
         onChunk: suspend (accumulatedText: String) -> Unit
     ): AiStreamResult {
         val reply = """
-            ### Chưa gắn API Key (Chế độ xem trước)
+            ### Chưa kết nối dịch vụ AI
 
-            Bạn vừa gửi: **"${userPrompt.take(85)}"**.
+            Tin nhắn của bạn chưa được gửi đến AI vì chưa có dịch vụ nào được kết nối.
 
-            Hiện chưa có cổng API nào được gắn key. Hãy chạm nút **Gắn API** (biểu tượng chìa khóa trên thanh trên cùng) để dán trực tiếp API key của:
+            Để bắt đầu, hãy chọn nút API ở thanh trên cùng và thêm khóa của dịch vụ bạn muốn dùng:
             - **Google Gemini API** (`gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.5-flash-lite`)
             - **OpenAI** (`gpt-4o-mini`, `gpt-4o`), **Claude** (`claude-3-5-sonnet-latest`)
-            - **DeepSeek**, **Groq**, **OpenRouter**, **xAI Grok**, **Mistral**, hoặc bất kỳ **Custom OpenAI-Compatible Endpoint** nào!
+            - **DeepSeek**, **Groq**, **OpenRouter**, **xAI Grok**, **Mistral**
+            - **Local Model (Ollama, LM Studio)** hoặc **Custom OpenAI-Compatible**
 
-            ```kotlin
-            // Sau khi dán key, ứng dụng sẽ tự bật cổng và streaming trực tiếp:
-            // 1. Gặp 429 / Timeout / 5xx -> Tự chuyển sang cổng ưu tiên kế tiếp
-            // 2. Đạt 70% ngữ cảnh -> Tự nén còn <= 30%, giữ 4 tin cuối & tin ghim
-            ```
-
-            ---
-            *Không cần đăng nhập tài khoản — API key được lưu ngay trên thiết bị của bạn.*
+            *Khóa API được lưu trên thiết bị này.*
         """.trimIndent()
 
         val sb = StringBuilder()
@@ -542,9 +555,21 @@ class MultiProviderAiRepository(
             code == 429 -> throw GatewayFailoverException(FailoverReason.RATE_LIMIT_429, "$gatewayName trả về HTTP 429")
             code == 408 || code == 504 -> throw GatewayFailoverException(FailoverReason.TIMEOUT, "$gatewayName timeout (HTTP $code)")
             code in 500..599 -> throw GatewayFailoverException(FailoverReason.SERVER_5XX, "$gatewayName lỗi máy chủ (HTTP $code)")
-            code == 401 || code == 403 -> throw IllegalStateException("$gatewayName báo API key không hợp lệ hoặc hết quyền (HTTP $code).")
-            code !in 200..299 -> throw IllegalStateException("$gatewayName từ chối yêu cầu (HTTP $code). Kiểm tra lại model ID hoặc API key.")
+            code == 401 || code == 403 -> throw IllegalStateException("$gatewayName không chấp nhận khóa API (HTTP $code). Hãy kiểm tra khóa và quyền truy cập.")
+            code !in 200..299 -> throw IllegalStateException("$gatewayName không xử lý được yêu cầu (HTTP $code). Hãy kiểm tra model và cấu hình API.")
         }
+    }
+
+    private fun validateGatewayUrl(rawUrl: String, allowHttp: Boolean): okhttp3.HttpUrl {
+        val url = rawUrl.trim().toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("URL gateway không hợp lệ.")
+        require(url.username.isEmpty() && url.password.isEmpty()) {
+            "URL gateway không được chứa thông tin đăng nhập."
+        }
+        require(url.scheme == "https" || (allowHttp && url.scheme == "http")) {
+            "Gateway bên ngoài phải dùng HTTPS. HTTP chỉ được phép cho model chạy cục bộ."
+        }
+        return url
     }
 
     override suspend fun summarizeHistory(
@@ -590,12 +615,16 @@ class GatewayOrchestrator(
         systemContext: String,
         history: List<ChatTurn>,
         userPrompt: String,
+        preferredGatewayId: String? = null,
         onGatewaySelected: suspend (GatewayEntity, failoverNotice: String) -> Unit,
         onChunk: suspend (accumulatedText: String) -> Unit,
         onResetStream: suspend () -> Unit
     ): OrchestratorResult {
         val now = System.currentTimeMillis()
-        val gateways = getGateways().sortedBy { it.priority }
+        val gateways = getGateways().sortedWith(
+            compareBy<GatewayEntity> { if (it.id == preferredGatewayId) 0 else 1 }
+                .thenBy { it.priority }
+        )
         val dayStart = QuotaEngine.startOfTodayMs(now)
 
         // If NO real gateway has a key configured at all, gracefully use local preview helper

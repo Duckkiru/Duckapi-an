@@ -84,7 +84,6 @@ fun AdminScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showAddGatewayDialog by remember { mutableStateOf(false) }
-    var editingUser by remember { mutableStateOf<UserAccountEntity?>(null) }
     var keyEditingGateway by remember { mutableStateOf<GatewayEntity?>(null) }
 
     LaunchedEffect(state.feedbackMessage) {
@@ -99,7 +98,7 @@ fun AdminScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Quản trị Admin (GĐ5)") },
+                title = { Text("Quản lý dịch vụ AI") },
                 navigationIcon = {
                     IconButton(
                         onClick = onNavigateBack,
@@ -143,11 +142,11 @@ fun AdminScreen(
                     )
                     Text("Truy cập bị từ chối", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "Tài khoản hiện tại không có quyền Quản trị viên (Admin).",
+                        "Không có quyền truy cập.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(onClick = onNavigateBack) { Text("Quay lại Chat") }
+                    Button(onClick = onNavigateBack) { Text("Quay lại") }
                 }
             }
             return@Scaffold
@@ -168,12 +167,6 @@ fun AdminScreen(
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Limit User") },
-                    modifier = Modifier.testTag("admin_tab_users")
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
                     text = { Text("Thống kê") },
                     modifier = Modifier.testTag("admin_tab_stats")
                 )
@@ -185,17 +178,11 @@ fun AdminScreen(
                     onToggle = viewModel::toggleGateway,
                     onMove = viewModel::moveGateway,
                     onAssignKey = { keyEditingGateway = it },
-                    onSimulateFailure = viewModel::setSimulateFailure,
                     onClearCooldown = viewModel::clearCooldown,
                     onDelete = viewModel::deleteGateway
                 )
 
-                1 -> UsersLimitTab(
-                    users = state.usersWithUsage,
-                    onEditUser = { editingUser = it }
-                )
-
-                2 -> StatisticsTab(
+                1 -> StatisticsTab(
                     selectedPeriod = state.selectedPeriod,
                     stats = state.stats,
                     onSelectPeriod = viewModel::selectPeriod
@@ -224,17 +211,6 @@ fun AdminScreen(
             onDismiss = { keyEditingGateway = null }
         )
     }
-
-    editingUser?.let { targetUser ->
-        EditUserLimitDialog(
-            user = targetUser,
-            onConfirm = { rpm, rpd, dailyTokens, blocked ->
-                viewModel.updateUserLimits(targetUser.userId, rpm, rpd, dailyTokens, blocked)
-                editingUser = null
-            },
-            onDismiss = { editingUser = null }
-        )
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -244,7 +220,6 @@ private fun GatewaysTab(
     onToggle: (String, Boolean) -> Unit,
     onMove: (String, Boolean) -> Unit,
     onAssignKey: (GatewayEntity) -> Unit,
-    onSimulateFailure: (String, String) -> Unit,
     onClearCooldown: (String) -> Unit,
     onDelete: (String) -> Unit
 ) {
@@ -296,17 +271,17 @@ private fun GatewaysTab(
                         StatusChip(
                             text = when {
                                 !gw.requiresKey -> "Không cần key riêng"
-                                gw.hasConfiguredKey -> "Secrets Key: Sẵn sàng"
-                                else -> "Chưa có key — Tự tắt"
+                                gw.hasConfiguredKey -> "Đã có khóa API"
+                                else -> "Chưa có khóa API · dịch vụ đang tắt"
                             },
                             isPositive = !gw.requiresKey || gw.hasConfiguredKey
                         )
                         StatusChip(
-                            text = "CTX ${QuotaEngine.formatCompactTokens(gw.contextWindowTokens)}",
+                            text = "Ngữ cảnh ${QuotaEngine.formatCompactTokens(gw.contextWindowTokens)} token",
                             isPositive = true
                         )
                         StatusChip(
-                            text = "RPM ${gw.rpmLimit} • RPD ${gw.rpdLimit}",
+                            text = "${gw.rpmLimit} lượt/phút • ${gw.rpdLimit} lượt/ngày",
                             isPositive = true
                         )
                         StatusChip(
@@ -328,7 +303,7 @@ private fun GatewaysTab(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Tạm nghỉ tới ${QuotaEngine.formatTime(gw.cooldownUntilMs)} (${gw.lastError})",
+                                    text = "Tạm ngưng đến ${QuotaEngine.formatTime(gw.cooldownUntilMs)} (${gw.lastError})",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.weight(1f)
@@ -339,25 +314,6 @@ private fun GatewaysTab(
                                     Text("Mở lại")
                                 }
                             }
-                        }
-                    }
-
-                    // GĐ3 Failover test simulator controls
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "Kiểm thử chuyển cổng tự động (GĐ3):",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("" to "Bình thường", "429" to "Giả lập 429", "TIMEOUT" to "Timeout", "503" to "Lỗi 503")
-                                .forEach { (mode, label) ->
-                                    FilterChip(
-                                        selected = gw.simulateFailureMode == mode,
-                                        onClick = { onSimulateFailure(gw.id, mode) },
-                                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                                    )
-                                }
                         }
                     }
 
@@ -373,7 +329,7 @@ private fun GatewaysTab(
                             ) {
                                 Icon(Icons.Filled.Key, contentDescription = "Gắn API Key", modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (gw.hasConfiguredKey) "Đổi key" else "Gắn key", style = MaterialTheme.typography.labelSmall)
+                                Text(if (gw.hasConfiguredKey) "Thay khóa" else "Thêm khóa", style = MaterialTheme.typography.labelSmall)
                             }
                             OutlinedButton(
                                 onClick = { onMove(gw.id, true) },
@@ -422,77 +378,6 @@ private fun StatusChip(text: String, isPositive: Boolean) {
 }
 
 @Composable
-private fun UsersLimitTab(
-    users: List<UserWithUsage>,
-    onEditUser: (UserAccountEntity) -> Unit
-) {
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        items(users, key = { it.user.userId }) { item ->
-            val u = item.user
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(u.displayName, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                u.email,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { onEditUser(u) },
-                            modifier = Modifier.testTag("edit_user_${u.userId}")
-                        ) {
-                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Sửa limit")
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "RPM: ${item.rpmUsed}/${u.rpmLimit} • RPD: ${item.rpdUsed}/${u.rpdLimit}",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                        Text(
-                            QuotaEngine.formatVnd(item.costUsdToday),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Text(
-                        "Token hôm nay: ${QuotaEngine.formatCompactTokens(item.tokensToday)} / ${QuotaEngine.formatCompactTokens(u.dailyTokenLimit)}" +
-                            if (u.isBlocked) " • ĐANG KHÓA" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (u.isBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun StatisticsTab(
     selectedPeriod: StatsPeriod,
     stats: AdminStats,
@@ -520,9 +405,9 @@ private fun StatisticsTab(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             StatKpiCard(
-                title = "Tổng Request",
+                title = "Tổng số yêu cầu",
                 value = "${stats.totalRequests}",
-                subtext = "Failover: ${stats.failoverEvents}",
+                subtext = "Số lần chuyển dịch vụ: ${stats.failoverEvents}",
                 modifier = Modifier.weight(1f)
             )
             StatKpiCard(
@@ -540,13 +425,13 @@ private fun StatisticsTab(
             StatKpiCard(
                 title = "Token đầu vào",
                 value = QuotaEngine.formatCompactTokens(stats.totalInputTokens),
-                subtext = "${stats.totalInputTokens} tok",
+                subtext = "${QuotaEngine.formatCompactTokens(stats.totalInputTokens)} token",
                 modifier = Modifier.weight(1f)
             )
             StatKpiCard(
                 title = "Token đầu ra",
                 value = QuotaEngine.formatCompactTokens(stats.totalOutputTokens),
-                subtext = "${stats.totalOutputTokens} tok",
+                subtext = "${QuotaEngine.formatCompactTokens(stats.totalOutputTokens)} token",
                 modifier = Modifier.weight(1f)
             )
         }
@@ -676,7 +561,7 @@ private fun AddGatewayDialog(
                 }
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Tên hiển thị") }, singleLine = true)
                 OutlinedTextField(value = modelId, onValueChange = { modelId = it }, label = { Text("Model ID") }, singleLine = true)
-                OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Base URL / Endpoint") }, singleLine = true)
+                OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Địa chỉ API") }, singleLine = true)
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
@@ -782,69 +667,6 @@ private fun AssignGatewayKeyDialog(
         },
         confirmButton = {
             Button(onClick = { onSave(keyText.trim()) }) { Text("Lưu & Bật") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
-    )
-}
-
-@Composable
-private fun EditUserLimitDialog(
-    user: UserAccountEntity,
-    onConfirm: (Int, Int, Int, Boolean) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var rpm by remember { mutableStateOf(user.rpmLimit.toString()) }
-    var rpd by remember { mutableStateOf(user.rpdLimit.toString()) }
-    var dailyTokens by remember { mutableStateOf(user.dailyTokenLimit.toString()) }
-    var isBlocked by remember { mutableStateOf(user.isBlocked) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Chỉnh hạn mức: ${user.displayName}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = rpm,
-                    onValueChange = { rpm = it },
-                    label = { Text("Request / phút (RPM)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = rpd,
-                    onValueChange = { rpd = it },
-                    label = { Text("Request / ngày (RPD)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = dailyTokens,
-                    onValueChange = { dailyTokens = it },
-                    label = { Text("Giới hạn Token / ngày") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Tạm khóa tài khoản")
-                    Switch(checked = isBlocked, onCheckedChange = { isBlocked = it })
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onConfirm(
-                        rpm.toIntOrNull() ?: user.rpmLimit,
-                        rpd.toIntOrNull() ?: user.rpdLimit,
-                        dailyTokens.toIntOrNull() ?: user.dailyTokenLimit,
-                        isBlocked
-                    )
-                }
-            ) { Text("Lưu hạn mức") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
     )

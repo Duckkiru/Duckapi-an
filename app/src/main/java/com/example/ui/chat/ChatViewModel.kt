@@ -117,7 +117,8 @@ class ChatViewModel(
         repository.observeUserUsageLogs(userId)
     ) { user, settings, conversations, gateways, userLogs ->
         val now = System.currentTimeMillis()
-        val quota = user?.let { QuotaEngine.computeUserQuota(it, userLogs, now) }
+        val hasReadyGateway = gateways.any { it.enabled && (!it.requiresKey || it.hasConfiguredKey) }
+        val quota = user?.takeIf { hasReadyGateway }?.let { QuotaEngine.computeUserQuota(it, userLogs, now) }
         val gwStatuses = gateways.map { gw ->
             val gwLogs = userLogs.filter { it.gatewayId == gw.id }
             QuotaEngine.computeGatewayStatus(gw, gwLogs, now)
@@ -199,11 +200,31 @@ class ChatViewModel(
 
     fun deleteConversation(conversationId: String) {
         viewModelScope.launch {
+            repository.setConversationPinned(conversationId, false)
+            repository.setConversationArchived(conversationId, false)
             if (activeConversationId.value == conversationId) {
                 activeConversationId.value = null
             }
             repository.deleteConversation(conversationId, userId)
         }
+    }
+
+    fun toggleConversationPinned(conversationId: String, pinned: Boolean) {
+        viewModelScope.launch { repository.setConversationPinned(conversationId, pinned) }
+    }
+
+    fun setConversationArchived(conversationId: String, archived: Boolean) {
+        viewModelScope.launch {
+            repository.setConversationArchived(conversationId, archived)
+            if (archived && activeConversationId.value == conversationId) activeConversationId.value = null
+        }
+    }
+
+    fun renameConversation(conversationId: String, title: String) {
+        val current = uiState.value.conversations.firstOrNull { it.id == conversationId } ?: return
+        val cleanTitle = title.trim().take(100)
+        if (cleanTitle.isEmpty()) return
+        viewModelScope.launch { repository.updateConversation(current.copy(title = cleanTitle)) }
     }
 
     fun togglePin(message: MessageEntity) {
@@ -212,8 +233,8 @@ class ChatViewModel(
         }
     }
 
-    fun toggleDarkMode(enabled: Boolean) {
-        viewModelScope.launch { repository.setDarkMode(enabled) }
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch { repository.setThemeMode(mode) }
     }
 
     fun toggleAutoSpeakTts(enabled: Boolean) {
@@ -230,6 +251,10 @@ class ChatViewModel(
 
     fun dismissError() {
         errorBanner.value = null
+    }
+
+    fun showError(message: String) {
+        errorBanner.value = message
     }
 
     fun dismissCompressionBanner() {
@@ -270,8 +295,8 @@ class ChatViewModel(
                 baseUrl = baseUrl,
                 priority = nextPriority,
                 enabled = true,
-                requiresKey = true,
-                hasConfiguredKey = true,
+                requiresKey = providerType.uppercase() != "LOCAL",
+                hasConfiguredKey = providerType.uppercase() == "LOCAL" || apiKey.isNotBlank(),
                 contextWindowTokens = 32_000,
                 rpmLimit = 20,
                 rpdLimit = 400,
@@ -292,12 +317,31 @@ class ChatViewModel(
         isStreaming.value = false
     }
 
+    fun selectGateway(gatewayId: String) {
+        val gateway = uiState.value.gateways.firstOrNull {
+            it.id == gatewayId && it.enabled && (!it.requiresKey || it.hasConfiguredKey)
+        } ?: return
+        viewModelScope.launch {
+            val conversation = uiState.value.activeConversation ?: repository.createConversation(
+                userId = userId,
+                title = "Cuộc trò chuyện mới"
+            ).also { activeConversationId.value = it.id }
+            repository.updateConversation(conversation.copy(activeGatewayId = gateway.id))
+        }
+    }
+
     fun sendMessage(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty() || isStreaming.value) return
 
         errorBanner.value = null
         val snapshot = uiState.value
+
+        val hasReadyGateway = snapshot.gateways.any { it.enabled && (!it.requiresKey || it.hasConfiguredKey) }
+        if (!hasReadyGateway) {
+            errorBanner.value = "Chưa kết nối dịch vụ AI. Mở mục API để thêm khóa và chọn dịch vụ trước khi gửi tin nhắn."
+            return
+        }
 
         // GĐ2: Pre-check user quota before calling any gateway
         val quota = snapshot.quota
@@ -358,6 +402,7 @@ class ChatViewModel(
                     systemContext = promptWindow.systemContext,
                     history = promptWindow.promptMessages,
                     userPrompt = prompt,
+                    preferredGatewayId = convWithTitle.activeGatewayId,
                     onGatewaySelected = { gateway, failoverNotice ->
                         streamingModelName.value = gateway.modelId
                         streamingGatewayName.value = gateway.name
@@ -508,7 +553,7 @@ class ChatViewModel(
                         role = "system",
                         content = handoffContent,
                         modelName = "Context Rollover",
-                        gatewayName = "Hệ thống nén GĐ4",
+                        gatewayName = "Tóm tắt cuộc trò chuyện",
                         pinned = true,
                         createdAt = System.currentTimeMillis()
                     )
