@@ -1,0 +1,6 @@
+{
+  "name": "Duck API",
+  "description": "Ứng dụng chat AI tiếng Việt đa cổng API với streaming, Markdown, code, đọc giọng nói Gemini TTS, quản lý hạn mức, tự động failover, nén ngữ cảnh thông minh và trang quản trị Admin.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Duck API</string>
+    <string name="tagline">Trợ lý AI tiếng Việt đa cổng • An toàn &amp; Thông minh</string>
+    <string name="firebase_local_notice">Chế độ cục bộ: Gemini AI, Gemini TTS &amp; đồng bộ đám mây cần bật Firebase. OpenAI/Claude tự hoạt động khi có key trong Secrets.</string>
+    <string name="sign_in_title">Chào mừng đến với Duck API</string>
+    <string name="sign_in_subtitle">Trò chuyện streaming tiếng Việt, quản lý hạn mức, chuyển cổng tự động và nén ngữ cảnh thông minh.</string>
+    <string name="sign_in_admin_cta">Đăng nhập Admin (minhtann096@gmail.com)</string>
+    <string name="sign_in_user_cta">Đăng nhập Tài khoản Thường (Kiểm tra cách ly)</string>
+    <string name="new_chat">Cuộc trò chuyện mới</string>
+    <string name="input_placeholder">Nhập câu hỏi tiếng Việt hoặc dán mã nguồn…</string>
+    <string name="send_message">Gửi tin nhắn</string>
+    <string name="stop_generation">Dừng trả lời</string>
+    <string name="copy_code">Sao chép</string>
+    <string name="copied">Đã chép</string>
+    <string name="pin_message">Ghim tin nhắn</string>
+    <string name="unpin_message">Bỏ ghim</string>
+    <string name="speak_message">Đọc giọng nói</string>
+    <string name="stop_speaking">Dừng đọc</string>
+    <string name="admin_dashboard">Quản trị Admin</string>
+    <string name="quota_title">Hạn mức &amp; Trạng thái Cổng</string>
+    <string name="sign_out">Đăng xuất</string>
+</resources>
